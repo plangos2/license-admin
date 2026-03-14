@@ -11,7 +11,9 @@
   .login-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; gap: 12px; }
   .login-screen input { padding: 10px 16px; border-radius: 8px; border: 1px solid #333; background: #1a1a24; color: #fff; width: 320px; font-size: 15px; }
   .login-screen button { padding: 10px 32px; border-radius: 8px; border: none; background: #5865f2; color: #fff; font-size: 15px; cursor: pointer; width: 320px; }
+  .login-screen button:disabled { opacity: 0.6; cursor: not-allowed; }
   .login-screen h2 { color: #fff; margin-bottom: 8px; }
+  .login-error { color: #e74c3c; font-size: 13px; min-height: 18px; }
 
   header { background: #16161f; border-bottom: 1px solid #2a2a3a; padding: 16px 32px; display: flex; align-items: center; justify-content: space-between; }
   header h1 { font-size: 20px; color: #fff; }
@@ -64,7 +66,8 @@
   <h2>🔐 License Admin</h2>
   <input id="inputUrl"    type="text"     placeholder="Worker URL (https://license-api.xxx.workers.dev)" />
   <input id="inputSecret" type="password" placeholder="Admin heslo (ADMIN_SECRET)" />
-  <button onclick="doLogin()">Přihlásit se</button>
+  <div class="login-error" id="loginError"></div>
+  <button id="loginBtn" onclick="doLogin()">Přihlásit se</button>
 </div>
 
 <!-- MAIN APP -->
@@ -78,7 +81,6 @@
   </header>
 
   <div class="main">
-    <!-- Vytvoření licence -->
     <div class="card">
       <h2>➕ Nová licence</h2>
       <div class="form-row">
@@ -90,19 +92,13 @@
       </div>
     </div>
 
-    <!-- Seznam licencí -->
     <div class="card">
       <h2>📋 Licence <button class="refresh-btn" onclick="loadLicenses()">🔄 Obnovit</button></h2>
       <table>
         <thead>
           <tr>
-            <th>Klíč</th>
-            <th>Stav</th>
-            <th>Expirace</th>
-            <th>HWID</th>
-            <th>Aktivováno</th>
-            <th>Poznámka</th>
-            <th></th>
+            <th>Klíč</th><th>Stav</th><th>Expirace</th>
+            <th>HWID</th><th>Aktivováno</th><th>Poznámka</th><th></th>
           </tr>
         </thead>
         <tbody id="licenseTable">
@@ -116,26 +112,73 @@
 <div class="toast" id="toast"></div>
 
 <script>
-let API_URL = "";
-let API_SECRET = "";
+let API_URL    = "";
+let API_SECRET = ""; // jen v paměti, nikdy do localStorage
 
-// ── Login ─────────────────────────────────────────────────────────────────────
-function doLogin() {
-  API_URL    = document.getElementById("inputUrl").value.trim().replace(/\/$/, "");
-  API_SECRET = document.getElementById("inputSecret").value.trim();
-  if (!API_URL || !API_SECRET) return toast("Vyplň URL a heslo", "err");
+// ── HTML escape ───────────────────────────────────────────────────────────────
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
 
-  localStorage.setItem("nl_url",    API_URL);
-  localStorage.setItem("nl_secret", API_SECRET);
+// ── Login — ověří heslo před vstupem do dashboardu ───────────────────────────
+async function doLogin() {
+  const url    = document.getElementById("inputUrl").value.trim().replace(/\/$/, "");
+  const secret = document.getElementById("inputSecret").value.trim();
+  const errEl  = document.getElementById("loginError");
+  const btn    = document.getElementById("loginBtn");
 
-  document.getElementById("loginScreen").style.display = "none";
-  document.getElementById("appScreen").style.display   = "block";
-  document.getElementById("workerUrl").textContent     = API_URL;
-  loadLicenses();
+  errEl.textContent = "";
+  if (!url || !secret) { errEl.textContent = "Vyplň URL a heslo."; return; }
+
+  btn.disabled    = true;
+  btn.textContent = "Ověřuji...";
+
+  try {
+    const res  = await fetch(url + "/admin/list", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${secret}` },
+      body: JSON.stringify({})
+    });
+    const text = await res.text();
+    let data;
+    try { data = JSON.parse(text); }
+    catch { data = { ok: false, error: "Neplatná odpověď serveru." }; }
+
+    if (!data.ok) {
+      errEl.textContent = data.error === "unauthorized"
+        ? "❌ Špatné heslo."
+        : `❌ Chyba serveru: ${data.error || "Neznámá chyba."}`;
+      btn.disabled    = false;
+      btn.textContent = "Přihlásit se";
+      return;
+    }
+
+    // Heslo OK — ulož jen URL, secret zůstane jen v paměti
+    API_URL    = url;
+    API_SECRET = secret;
+    localStorage.setItem("nl_url", API_URL);
+
+    document.getElementById("loginScreen").style.display = "none";
+    document.getElementById("appScreen").style.display   = "block";
+    document.getElementById("workerUrl").textContent     = API_URL;
+
+    // Použij data co už máme z ověřovacího volání
+    renderLicenses(Array.isArray(data.licenses) ? data.licenses : []);
+
+  } catch (e) {
+    errEl.textContent = "Nelze se spojit se serverem: " + e.message;
+    btn.disabled    = false;
+    btn.textContent = "Přihlásit se";
+  }
 }
 
 function doLogout() {
-  localStorage.clear();
+  localStorage.removeItem("nl_url");
   location.reload();
 }
 
@@ -152,15 +195,18 @@ function generateKey() {
 
 // ── API call ──────────────────────────────────────────────────────────────────
 async function api(path, body) {
-  const res = await fetch(API_URL + path, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${API_SECRET}`
-    },
-    body: JSON.stringify(body)
-  });
-  return res.json();
+  try {
+    const res  = await fetch(API_URL + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${API_SECRET}` },
+      body: JSON.stringify(body)
+    });
+    const text = await res.text();
+    try { return JSON.parse(text); }
+    catch { return { ok: false, error: `Neplatná odpověď serveru (${res.status})` }; }
+  } catch (e) {
+    return { ok: false, error: `Síťová chyba: ${e.message}` };
+  }
 }
 
 // ── Vytvoř licenci ────────────────────────────────────────────────────────────
@@ -179,44 +225,52 @@ async function createLicense() {
     document.getElementById("newNote").value = "";
     loadLicenses();
   } else {
-    toast(r.error, "err");
+    toast(r.error || "Chyba", "err");
   }
 }
 
-// ── Seznam licencí ────────────────────────────────────────────────────────────
+// ── Načti licence ─────────────────────────────────────────────────────────────
 async function loadLicenses() {
   const r = await api("/admin/list", {});
-  const tbody = document.getElementById("licenseTable");
+  if (!r.ok) {
+    document.getElementById("licenseTable").innerHTML =
+      `<tr><td colspan="7" class="empty">Chyba: ${escapeHtml(r.error || "Nepodařilo se načíst")}</td></tr>`;
+    return;
+  }
+  renderLicenses(Array.isArray(r.licenses) ? r.licenses : []);
+}
 
-  if (!r.ok || r.licenses.length === 0) {
+function renderLicenses(licenses) {
+  const tbody = document.getElementById("licenseTable");
+  if (licenses.length === 0) {
     tbody.innerHTML = `<tr><td colspan="7" class="empty">Žádné licence</td></tr>`;
     return;
   }
-
-  tbody.innerHTML = r.licenses.map(lic => {
+  tbody.innerHTML = licenses.map(lic => {
     const expired   = new Date(lic.expires) < new Date();
     const activated = !!lic.hwid;
     const status    = expired ? "expired" : activated ? "active" : "inactive";
     const label     = expired ? "Expirováno" : activated ? "Aktivní" : "Čeká";
-
+    const hwid      = lic.hwid ? escapeHtml(lic.hwid.slice(0,20)) + "…" : "—";
     return `<tr>
-      <td class="key-mono">${lic.key}</td>
+      <td class="key-mono">${escapeHtml(lic.key)}</td>
       <td><span class="badge badge-${status}">${label}</span></td>
-      <td>${lic.expires?.slice(0,10) ?? "—"}</td>
-      <td style="font-family:monospace;font-size:12px;color:#666">${lic.hwid ? lic.hwid.slice(0,20)+"…" : "—"}</td>
-      <td style="font-size:12px;color:#666">${lic.activatedAt?.slice(0,10) ?? "—"}</td>
-      <td style="color:#888;font-size:13px">${lic.note ?? ""}</td>
-      <td><button class="btn-revoke" onclick="revoke('${lic.key}')">Smazat</button></td>
+      <td>${escapeHtml(lic.expires?.slice(0,10) ?? "—")}</td>
+      <td style="font-family:monospace;font-size:12px;color:#666">${hwid}</td>
+      <td style="font-size:12px;color:#666">${escapeHtml(lic.activatedAt?.slice(0,10) ?? "—")}</td>
+      <td style="color:#888;font-size:13px">${escapeHtml(lic.note ?? "")}</td>
+      <td><button class="btn-revoke" data-key="${escapeHtml(lic.key)}" onclick="revoke(this)">Smazat</button></td>
     </tr>`;
   }).join("");
 }
 
 // ── Revoke ────────────────────────────────────────────────────────────────────
-async function revoke(key) {
+async function revoke(btn) {
+  const key = btn.getAttribute("data-key");
   if (!confirm(`Opravdu smazat licenci ${key}?`)) return;
   const r = await api("/admin/revoke", { key });
   if (r.ok) { toast(`${key} smazána`, "ok"); loadLicenses(); }
-  else toast(r.error, "err");
+  else toast(r.error || "Chyba", "err");
 }
 
 // ── Toast ─────────────────────────────────────────────────────────────────────
@@ -227,20 +281,17 @@ function toast(msg, type = "ok") {
   setTimeout(() => el.className = "toast", 3000);
 }
 
-// ── Auto-login ze storage ─────────────────────────────────────────────────────
+// ── Startup — předvyplní jen URL, heslo musí zadat znovu ─────────────────────
 window.onload = () => {
-  const url    = localStorage.getItem("nl_url");
-  const secret = localStorage.getItem("nl_secret");
-  if (url && secret) {
-    document.getElementById("inputUrl").value    = url;
-    document.getElementById("inputSecret").value = secret;
-    doLogin();
-  }
+  const url = localStorage.getItem("nl_url");
+  if (url) document.getElementById("inputUrl").value = url;
 
-  // Nastav default datum na rok dopředu
   const d = new Date();
   d.setFullYear(d.getFullYear() + 1);
   document.getElementById("newExpires").value = d.toISOString().slice(0, 10);
+
+  document.getElementById("inputSecret")
+    .addEventListener("keydown", e => { if (e.key === "Enter") doLogin(); });
 };
 </script>
 </body>
