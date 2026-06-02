@@ -19,14 +19,14 @@
   header h1 { font-size: 20px; color: #fff; }
   header button { padding: 6px 16px; border-radius: 6px; border: 1px solid #333; background: transparent; color: #aaa; cursor: pointer; font-size: 13px; }
 
-  /* Rozšířeno na 1250px, aby se nové sloupce krásně vešly vedle sebe */
   .main { max-width: 1250px; margin: 32px auto; padding: 0 24px; display: flex; flex-direction: column; gap: 24px; }
 
   .card { background: #16161f; border: 1px solid #2a2a3a; border-radius: 12px; padding: 24px; }
   .card h2 { font-size: 16px; color: #fff; margin-bottom: 16px; }
 
-  .form-row { display: flex; gap: 12px; flex-wrap: wrap; }
-  .form-row input { flex: 1; min-width: 180px; padding: 9px 14px; border-radius: 8px; border: 1px solid #2a2a3a; background: #1a1a24; color: #fff; font-size: 14px; }
+  .form-row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .form-row input, .form-row select { flex: 1; min-width: 180px; padding: 9px 14px; border-radius: 8px; border: 1px solid #2a2a3a; background: #1a1a24; color: #fff; font-size: 14px; }
+  .form-row select { appearance: none; cursor: pointer; }
   .form-row button { padding: 9px 22px; border-radius: 8px; border: none; background: #5865f2; color: #fff; font-size: 14px; cursor: pointer; white-space: nowrap; }
   .form-row button:hover { background: #4752c4; }
 
@@ -45,12 +45,14 @@
   .badge-expired  { background: #3a1a1a; color: #f05050; }
   .badge-flagged  { background: #5a1a1a; color: #ff4444; border: 1px dashed #ff4444; }
 
-  /* Styly pro zarovnaná tlačítka akcí na konci řádku */
-  .actions-cell { display: flex; gap: 8px; justify-content: flex-end; }
+  .app-badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold; background: #2a2a3a; border: 1px solid #444; color: #ccc; }
+  .app-netwatch { border-color: #3498db; color: #85c1e9; }
+  .app-wirethrottle { border-color: #9b59b6; color: #d7bde2; }
+  .app-all { border-color: #e67e22; color: #f5b041; }
 
+  .actions-cell { display: flex; gap: 8px; justify-content: flex-end; }
   .btn-revoke { padding: 5px 12px; border-radius: 6px; border: 1px solid #c0392b; background: transparent; color: #e74c3c; font-size: 12px; cursor: pointer; }
   .btn-revoke:hover { background: #3a1a1a; }
-
   .btn-reset { padding: 5px 12px; border-radius: 6px; border: 1px solid #3498db; background: transparent; color: #5dade2; font-size: 12px; cursor: pointer; }
   .btn-reset:hover { background: #1a2a3a; }
 
@@ -90,8 +92,15 @@
     <div class="card">
       <h2>➕ Nová licence</h2>
       <div class="form-row">
-        <input id="newKey"     type="text" placeholder="Licence key (např. PRO-XXXX-YYYY)" />
+        <input id="newKey"     type="text" placeholder="Licence key (PRO-XXXX-YYYY)" />
         <button class="btn-gen" onclick="generateKey()">Generovat</button>
+        
+        <select id="newApp">
+          <option value="netwatch">NetWatch</option>
+          <option value="wirethrottle">WireThrottle</option>
+          <option value="all">Obě aplikace</option>
+        </select>
+
         <input id="newExpires" type="date" />
         <input id="newNote"    type="text" placeholder="Poznámka (email, jméno...)" />
         <button onclick="createLicense()">Vytvořit</button>
@@ -104,6 +113,7 @@
         <thead>
           <tr>
             <th>Klíč</th>
+            <th>Program</th>
             <th>Stav</th>
             <th>Expirace</th>
             <th>HWID</th>
@@ -114,7 +124,7 @@
           </tr>
         </thead>
         <tbody id="licenseTable">
-          <tr><td colspan="8" class="empty">Načítám...</td></tr>
+          <tr><td colspan="9" class="empty">Načítám...</td></tr>
         </tbody>
       </table>
     </div>
@@ -125,9 +135,8 @@
 
 <script>
 let API_URL    = "";
-let API_SECRET = ""; // jen v paměti, nikdy do localStorage
+let API_SECRET = "";
 
-// ── HTML escape ───────────────────────────────────────────────────────────────
 function escapeHtml(str) {
   return String(str ?? "")
     .replaceAll("&", "&amp;")
@@ -137,7 +146,6 @@ function escapeHtml(str) {
     .replaceAll("'", "&#039;");
 }
 
-// ── Login — ověří heslo před vstupem do dashboardu ───────────────────────────
 async function doLogin() {
   const url    = document.getElementById("inputUrl").value.trim().replace(/\/$/, "");
   const secret = document.getElementById("inputSecret").value.trim();
@@ -170,7 +178,6 @@ async function doLogin() {
       return;
     }
 
-    // Heslo OK — ulož jen URL, secret zůstane jen v paměti
     API_URL    = url;
     API_SECRET = secret;
     localStorage.setItem("nl_url", API_URL);
@@ -179,7 +186,6 @@ async function doLogin() {
     document.getElementById("appScreen").style.display   = "block";
     document.getElementById("workerUrl").textContent     = API_URL;
 
-    // Použij data co už máme z ověřovacího volání
     renderLicenses(Array.isArray(data.licenses) ? data.licenses : []);
 
   } catch (e) {
@@ -199,13 +205,20 @@ function copyUrl() {
   toast("URL zkopírována", "ok");
 }
 
-// ── Generovat klíč ────────────────────────────────────────────────────────────
 function generateKey() {
   const seg = () => Math.random().toString(36).substring(2, 6).toUpperCase();
-  document.getElementById("newKey").value = `PRO-${seg()}-${seg()}-${seg()}`;
+  // Změněn prefix podle vybrané aplikace pro lepší orientaci (volitelné)
+  const app = document.getElementById("newApp").value;
+  const prefix = app === "netwatch" ? "NW" : app === "wirethrottle" ? "WT" : "PRO";
+  document.getElementById("newKey").value = `${prefix}-${seg()}-${seg()}-${seg()}`;
 }
 
-// ── API call ──────────────────────────────────────────────────────────────────
+// Při změně typu aplikace se aktualizuje prefix generovaného klíče
+document.getElementById("newApp").addEventListener("change", () => {
+    const keyInput = document.getElementById("newKey");
+    if (keyInput.value !== "") generateKey();
+});
+
 async function api(path, body) {
   try {
     const res  = await fetch(API_URL + path, {
@@ -221,16 +234,16 @@ async function api(path, body) {
   }
 }
 
-// ── Vytvoř licenci ────────────────────────────────────────────────────────────
 async function createLicense() {
   const key     = document.getElementById("newKey").value.trim();
   const expires = document.getElementById("newExpires").value;
   const note    = document.getElementById("newNote").value.trim();
+  const app     = document.getElementById("newApp").value; // Získáme vybraný program
 
   if (!key)     return toast("Vyplň klíč", "err");
   if (!expires) return toast("Vyber datum expirace", "err");
 
-  const r = await api("/admin/create", { key, expires, note });
+  const r = await api("/admin/create", { key, expires, note, app });
   if (r.ok) {
     toast(`Licence ${key} vytvořena ✓`, "ok");
     document.getElementById("newKey").value  = "";
@@ -241,12 +254,11 @@ async function createLicense() {
   }
 }
 
-// ── Načti licence ─────────────────────────────────────────────────────────────
 async function loadLicenses() {
   const r = await api("/admin/list", {});
   if (!r.ok) {
     document.getElementById("licenseTable").innerHTML =
-      `<tr><td colspan="8" class="empty">Chyba: ${escapeHtml(r.error || "Nepodařilo se načíst")}</td></tr>`;
+      `<tr><td colspan="9" class="empty">Chyba: ${escapeHtml(r.error || "Nepodařilo se načíst")}</td></tr>`;
     return;
   }
   renderLicenses(Array.isArray(r.licenses) ? r.licenses : []);
@@ -255,7 +267,7 @@ async function loadLicenses() {
 function renderLicenses(licenses) {
   const tbody = document.getElementById("licenseTable");
   if (licenses.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="8" class="empty">Žádné licence</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="empty">Žádné licence</td></tr>`;
     return;
   }
   tbody.innerHTML = licenses.map(lic => {
@@ -265,15 +277,19 @@ function renderLicenses(licenses) {
     let status    = expired ? "expired" : activated ? "active" : "inactive";
     let label     = expired ? "Expirováno" : activated ? "Aktivní" : "Čeká";
     
-    // Podpora pro tiché flagování (ban po 3 detekcích)
     if (lic.flagged === true) {
       status = "flagged";
       label  = "Zablokováno";
     }
 
+    // Identifikace Aplikace
+    const appType = lic.app || "wirethrottle"; // Zpětná kompatibilita pro staré klíče
+    let appLabel = appType === "netwatch" ? "NetWatch" : appType === "wirethrottle" ? "WireThrottle" : "Obě App";
+    let appClass = appType === "all" ? "app-all" : `app-${appType}`;
+    let appBadge = `<span class="app-badge ${appClass}">${appLabel}</span>`;
+
     const hwid      = lic.hwid ? escapeHtml(lic.hwid.slice(0,16)) + "…" : "—";
     
-    // Výpis počtu tichých detekcí úprav klienta
     const tamperCount = lic.tamperCount || 0;
     let tamperMarkup  = `<span style="color:#666">Čisté</span>`;
     if (tamperCount > 0) {
@@ -283,6 +299,7 @@ function renderLicenses(licenses) {
 
     return `<tr>
       <td class="key-mono">${escapeHtml(lic.key)}</td>
+      <td>${appBadge}</td>
       <td><span class="badge badge-${status}">${label}</span></td>
       <td>${escapeHtml(lic.expires?.slice(0,10) ?? "—")}</td>
       <td style="font-family:monospace;font-size:12px;color:#666">${hwid}</td>
@@ -299,7 +316,6 @@ function renderLicenses(licenses) {
   }).join("");
 }
 
-// ── Reset HWID (Uvolnění vazby na PC) ─────────────────────────────────────────
 async function resetHwid(btn) {
   const key = btn.getAttribute("data-key");
   if (!confirm(`Opravdu resetovat HWID pro licenci ${key}?\nZákazník ji bude moci aktivovat na jiném PC.`)) return;
@@ -308,7 +324,6 @@ async function resetHwid(btn) {
   else toast(r.error || "Chyba", "err");
 }
 
-// ── Revoke ────────────────────────────────────────────────────────────────────
 async function revoke(btn) {
   const key = btn.getAttribute("data-key");
   if (!confirm(`Opravdu smazat licenci ${key}?`)) return;
@@ -317,7 +332,6 @@ async function revoke(btn) {
   else toast(r.error || "Chyba", "err");
 }
 
-// ── Toast ─────────────────────────────────────────────────────────────────────
 function toast(msg, type = "ok") {
   const el = document.getElementById("toast");
   el.textContent = msg;
@@ -325,7 +339,6 @@ function toast(msg, type = "ok") {
   setTimeout(() => el.className = "toast", 3000);
 }
 
-// ── Startup — předvyplní jen URL, heslo musí zadat znovu ─────────────────────
 window.onload = () => {
   const url = localStorage.getItem("nl_url");
   if (url) document.getElementById("inputUrl").value = url;
