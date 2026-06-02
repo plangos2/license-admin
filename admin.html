@@ -45,10 +45,12 @@
   .badge-expired  { background: #3a1a1a; color: #f05050; }
   .badge-flagged  { background: #5a1a1a; color: #ff4444; border: 1px dashed #ff4444; }
 
+  /* Styly štítků jednotlivých programů */
   .app-badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold; background: #2a2a3a; border: 1px solid #444; color: #ccc; }
-  .app-netwatch { border-color: #3498db; color: #85c1e9; }
+  .app-netwatch     { border-color: #3498db; color: #85c1e9; }
   .app-wirethrottle { border-color: #9b59b6; color: #d7bde2; }
-  .app-all { border-color: #e67e22; color: #f5b041; }
+  .app-netspy       { border-color: #e74c3c; color: #f1948a; }
+  .app-all          { border-color: #e67e22; color: #f5b041; }
 
   .actions-cell { display: flex; gap: 8px; justify-content: flex-end; }
   .btn-revoke { padding: 5px 12px; border-radius: 6px; border: 1px solid #c0392b; background: transparent; color: #e74c3c; font-size: 12px; cursor: pointer; }
@@ -96,9 +98,10 @@
         <button class="btn-gen" onclick="generateKey()">Generovat</button>
         
         <select id="newApp">
+          <option value="netspy">NetSpy Pro</option>
           <option value="netwatch">NetWatch</option>
           <option value="wirethrottle">WireThrottle</option>
-          <option value="all">Obě aplikace</option>
+          <option value="all">Všechny Aplikace</option>
         </select>
 
         <input id="newExpires" type="date" />
@@ -207,13 +210,12 @@ function copyUrl() {
 
 function generateKey() {
   const seg = () => Math.random().toString(36).substring(2, 6).toUpperCase();
-  // Změněn prefix podle vybrané aplikace pro lepší orientaci (volitelné)
   const app = document.getElementById("newApp").value;
-  const prefix = app === "netwatch" ? "NW" : app === "wirethrottle" ? "WT" : "PRO";
+  // Přidáno NSP pro NetSpy
+  const prefix = app === "netspy" ? "NSP" : app === "netwatch" ? "NW" : app === "wirethrottle" ? "WT" : "PRO";
   document.getElementById("newKey").value = `${prefix}-${seg()}-${seg()}-${seg()}`;
 }
 
-// Při změně typu aplikace se aktualizuje prefix generovaného klíče
 document.getElementById("newApp").addEventListener("change", () => {
     const keyInput = document.getElementById("newKey");
     if (keyInput.value !== "") generateKey();
@@ -238,7 +240,7 @@ async function createLicense() {
   const key     = document.getElementById("newKey").value.trim();
   const expires = document.getElementById("newExpires").value;
   const note    = document.getElementById("newNote").value.trim();
-  const app     = document.getElementById("newApp").value; // Získáme vybraný program
+  const app     = document.getElementById("newApp").value;
 
   if (!key)     return toast("Vyplň klíč", "err");
   if (!expires) return toast("Vyber datum expirace", "err");
@@ -282,9 +284,8 @@ function renderLicenses(licenses) {
       label  = "Zablokováno";
     }
 
-    // Identifikace Aplikace
-    const appType = lic.app || "wirethrottle"; // Zpětná kompatibilita pro staré klíče
-    let appLabel = appType === "netwatch" ? "NetWatch" : appType === "wirethrottle" ? "WireThrottle" : "Obě App";
+    const appType = lic.app || "wirethrottle";
+    let appLabel = appType === "netspy" ? "NetSpy Pro" : appType === "netwatch" ? "NetWatch" : appType === "wirethrottle" ? "WireThrottle" : "Všechny App";
     let appClass = appType === "all" ? "app-all" : `app-${appType}`;
     let appBadge = `<span class="app-badge ${appClass}">${appLabel}</span>`;
 
